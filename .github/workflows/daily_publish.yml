@@ -1,0 +1,79 @@
+name: Daily Auto-Publish (YouTube Shorts + Instagram Reels)
+
+on:
+  schedule:
+    # Runs automatically every day at 6:30 PM IST (13:00 UTC)
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Optional episode_id override (e.g. ep01, ep04). Leave blank for next queued episode."
+        required: false
+        default: ""
+      platforms:
+        description: "Which platforms to publish to"
+        required: true
+        type: choice
+        options:
+          - both
+          - youtube
+          - instagram
+        default: "both"
+      dry_run:
+        description: "Dry run only (validate queue without uploading)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Publish next episode to YouTube Shorts & Instagram Reels
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_AUTH_MODE: ${{ vars.IG_AUTH_MODE || 'facebook' }}
+          PUBLIC_VIDEO_URL_TEMPLATE: ${{ vars.PUBLIC_VIDEO_URL_TEMPLATE || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          ARGS="--platforms ${{ inputs.platforms || 'both' }}"
+          if [ -n "${{ inputs.episode }}" ]; then
+            ARGS="$ARGS --episode ${{ inputs.episode }}"
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python scripts/publish_next.py $ARGS
+
+      - name: Commit updated episode queue status & live links
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add queue/episodes_queue.json queue/episodes_queue.csv
+          if git diff --cached --quiet; then
+            echo "No queue changes to commit."
+          else
+            git commit -m "chore(queue): mark published episode & save live URLs [skip ci]"
+            git push
+          fi
