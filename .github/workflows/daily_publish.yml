@@ -2,12 +2,18 @@ name: Daily Auto-Publish (YouTube Shorts + Instagram Reels)
 
 on:
   schedule:
-    # Runs automatically every day at 6:30 PM IST (13:00 UTC)
-    - cron: "0 13 * * *"
+    # Runs automatically EVERY MORNING for ~7:00 AM IST publish!
+    # (IST = UTC + 5:30 -> 01:20 UTC = 6:50 AM IST; avoids :00 GitHub queue delay so video is live by ~7:00 AM IST)
+    # Other IST morning options if you ever want to change:
+    #   "30 0 * * *" = 6:00 AM IST
+    #   "0 1 * * *"  = 6:30 AM IST
+    #   "30 1 * * *" = 7:00 AM IST
+    #   "30 2 * * *" = 8:00 AM IST
+    - cron: "20 1 * * *"
   workflow_dispatch:
     inputs:
       episode:
-        description: "Optional episode_id override (e.g. ep01, ep04). Leave blank for next queued episode."
+        description: "Optional episode_id override (e.g. ep02, ep04). Leave blank for next queued episode."
         required: false
         default: ""
       platforms:
@@ -25,13 +31,18 @@ on:
         type: boolean
         default: false
 
+# Prevents cron + manual trigger from colliding at the same time!
+concurrency:
+  group: osho-daily-publish
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,7 +77,10 @@ jobs:
           fi
           python scripts/publish_next.py $ARGS
 
+      # CRITICAL FIX: `if: always()` ensures that if YouTube succeeds and Instagram fails,
+      # `youtube_posted: true` is STILL committed so YouTube NEVER gets duplicate uploads!
       - name: Commit updated episode queue status & live links
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -75,5 +89,6 @@ jobs:
             echo "No queue changes to commit."
           else
             git commit -m "chore(queue): mark published episode & save live URLs [skip ci]"
+            git pull --rebase origin main
             git push
           fi
