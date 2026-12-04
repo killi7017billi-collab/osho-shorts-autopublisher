@@ -71,7 +71,7 @@
     "made_for_kids": false,
     "instagram_share_to_feed": true,
     "thumb_offset_ms": 2000,
-    "youtube_posted": false,
+    "youtube_posted": true,
     "youtube_video_id": "",
     "youtube_url": "",
     "instagram_posted": true,
