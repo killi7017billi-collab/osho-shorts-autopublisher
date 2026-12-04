@@ -193,24 +193,39 @@ def _stage_github_release_asset(mp4_path: Path) -> tuple[str, tuple[str, str, in
         r = requests.post(
             f"https://api.github.com/repos/{gh_repo}/releases",
             headers=headers,
-            json={"tag_name": tag, "name": "Temporary Instagram Media Staging", "prerelease": True},
+            json={
+                "tag_name": tag,
+                "target_commitish": "main",
+                "name": "Temporary Instagram Media Staging",
+                "prerelease": True,
+            },
             timeout=30,
         )
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"[GitHub Staging Release] HTTP {r.status_code}: {r.text}")
     rel = r.json()
     upload_url = rel["upload_url"].split("{")[0]
     asset_name = f"stage_{int(time.time())}_{mp4_path.name}"
 
-    with open(mp4_path, "rb") as fh:
-        up = requests.post(
-            f"{upload_url}?name={asset_name}",
-            headers={**headers, "Content-Type": "video/mp4"},
-            data=fh,
-            timeout=300,
-        )
-    up.raise_for_status()
+    raw_bytes = mp4_path.read_bytes()
+    up = requests.post(
+        f"{upload_url}?name={asset_name}",
+        headers={
+            **headers,
+            "Content-Type": "video/mp4",
+            "Content-Length": str(len(raw_bytes)),
+        },
+        data=raw_bytes,
+        timeout=300,
+    )
+    if not up.ok:
+        raise RuntimeError(f"[GitHub Staging Upload] HTTP {up.status_code}: {up.text}")
     asset = up.json()
-    return asset["browser_download_url"], (gh_repo, gh_token, asset["id"])
+    dl_url = asset["browser_download_url"]
+    # Resolve GitHub's 302 redirect to the direct signed objects.githubusercontent.com CDN URL for Meta's cURL!
+    redir = requests.get(dl_url, allow_redirects=False, timeout=20)
+    direct_url = redir.headers.get("Location") or dl_url
+    return direct_url, (gh_repo, gh_token, asset["id"])
 
 
 def _cleanup_github_release_asset(cleanup_info: tuple[str, str, int] | None) -> None:
@@ -265,44 +280,17 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
     host = "https://graph.facebook.com" if auth_mode == "facebook" else "https://graph.instagram.com"
 
     cleanup_handle = None
+    has_public_staging = bool(
+        os.environ.get("PUBLIC_VIDEO_URL_TEMPLATE", "").strip()
+        or (os.environ.get("GITHUB_TOKEN", "").strip() and os.environ.get("GITHUB_REPOSITORY", "").strip())
+    )
     try:
-        if auth_mode == "facebook":
-            # 1a. Create resumable container on graph.facebook.com
-            init_resp = requests.post(
-                f"{host}/{GRAPH_VERSION}/{ig_user_id}/media",
-                data={
-                    "media_type": "REELS",
-                    "upload_type": "resumable",
-                    "caption": ep["instagram_caption"].strip(),
-                    "share_to_feed": "true" if ep.get("instagram_share_to_feed", True) else "false",
-                    "thumb_offset": str(ep.get("thumb_offset_ms", 2000)),
-                    "access_token": ig_token,
-                },
-                timeout=60,
-            )
-            _raise_with_body(init_resp, "init_container")
-            container_id = init_resp.json()["id"]
-            file_size = mp4_path.stat().st_size
-            print(f"  [Instagram] Created resumable container {container_id}, uploading {file_size} bytes...")
-
-            # 1b. Stream raw MP4 binary directly to rupload.facebook.com
-            with open(mp4_path, "rb") as fh:
-                up_resp = requests.post(
-                    f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{container_id}",
-                    headers={
-                        "Authorization": f"OAuth {ig_token}",
-                        "offset": "0",
-                        "file_size": str(file_size),
-                    },
-                    data=fh,
-                    timeout=300,
-                )
-            _raise_with_body(up_resp, "rupload_binary")
-        else:
-            # Instagram Login mode: stage public HTTPS URL & let Meta cURL it
+        # Page Access Tokens ('Expires: Never') require `video_url` on graph.facebook.com
+        # (rupload.facebook.com throws ProcessingFailedError on Page tokens).
+        if has_public_staging or auth_mode != "facebook":
             os.environ["CURRENT_DRIVE_FILE_ID"] = ep["drive_file_id"]
             video_url, cleanup_handle = _stage_github_release_asset(mp4_path)
-            print(f"  [Instagram] Creating REELS container via video_url ({video_url})...")
+            print(f"  [Instagram] Staged clean CDN video_url -> creating REELS container on {host}...")
             init_resp = requests.post(
                 f"{host}/{GRAPH_VERSION}/{ig_user_id}/media",
                 data={
@@ -317,25 +305,56 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
             )
             _raise_with_body(init_resp, "init_container_url")
             container_id = init_resp.json()["id"]
+            print(f"  [Instagram] Created REELS container {container_id}, waiting for Meta processing...")
+        else:
+            # Fallback local binary upload (only when running locally without GitHub staging + with a User Token)
+            init_resp = requests.post(
+                f"{host}/{GRAPH_VERSION}/{ig_user_id}/media",
+                data={
+                    "media_type": "REELS",
+                    "upload_type": "resumable",
+                    "caption": ep["instagram_caption"].strip(),
+                    "share_to_feed": "true" if ep.get("instagram_share_to_feed", True) else "false",
+                    "thumb_offset": str(ep.get("thumb_offset_ms", 2000)),
+                    "access_token": ig_token,
+                },
+                timeout=60,
+            )
+            _raise_with_body(init_resp, "init_container")
+            container_id = init_resp.json()["id"]
+            raw_bytes = mp4_path.read_bytes()
+            print(f"  [Instagram] Created resumable container {container_id}, uploading {len(raw_bytes)} bytes...")
+            up_resp = requests.post(
+                f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{container_id}",
+                headers={
+                    "Authorization": f"OAuth {ig_token}",
+                    "offset": "0",
+                    "file_size": str(len(raw_bytes)),
+                    "Content-Length": str(len(raw_bytes)),
+                },
+                data=raw_bytes,
+                timeout=300,
+            )
+            _raise_with_body(up_resp, "rupload_binary")
 
-        # 2. Poll container status until FINISHED (up to 5 minutes)
-        for poll in range(1, 21):
+        # 2. Poll container status until FINISHED (up to 6 minutes)
+        for poll in range(1, 25):
             time.sleep(15)
             st_resp = requests.get(
                 f"{host}/{GRAPH_VERSION}/{container_id}",
                 params={"fields": "status_code,status", "access_token": ig_token},
                 timeout=30,
             )
-            st_resp.raise_for_status()
+            _raise_with_body(st_resp, "poll_status")
             st_data = st_resp.json()
             code = st_data.get("status_code", "")
-            print(f"  [Instagram] Poll {poll}/20 -> status_code={code}")
+            print(f"  [Instagram] Poll {poll}/24 -> status_code={code} ({st_data.get('status', '')})")
             if code == "FINISHED":
                 break
             if code in ("ERROR", "EXPIRED"):
                 raise RuntimeError(f"Instagram media container failed: {st_data}")
         else:
-            raise TimeoutError(f"Instagram container {container_id} did not reach FINISHED within 5 minutes")
+            raise TimeoutError(f"Instagram container {container_id} did not reach FINISHED within 6 minutes")
 
         # 3. Publish container!
         pub_resp = requests.post(
@@ -343,7 +362,7 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
             data={"creation_id": container_id, "access_token": ig_token},
             timeout=60,
         )
-        pub_resp.raise_for_status()
+        _raise_with_body(pub_resp, "media_publish")
         media_id = pub_resp.json()["id"]
 
         # Fetch permalink
