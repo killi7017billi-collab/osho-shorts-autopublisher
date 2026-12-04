@@ -228,10 +228,40 @@ def _cleanup_github_release_asset(cleanup_info: tuple[str, str, int] | None) -> 
         print(f"  [Instagram] Warning: failed to delete staging asset {asset_id}: {exc}")
 
 
+def _raise_with_body(resp: requests.Response, step_name: str) -> None:
+    if not resp.ok:
+        raise RuntimeError(
+            f"[Instagram {step_name}] HTTP {resp.status_code}: {resp.text}\n"
+            "TIP: If code=190 (Session has expired), your IG_ACCESS_TOKEN was a 1-hour Short-Lived token. "
+            "Use a NEVER-EXPIRING Page Access Token from Meta Graph API Explorer -> Access Token Tool -> Extend Access Token -> Page Token!"
+        )
+
+
+def verify_instagram_token() -> None:
+    """Fast 0.3s pre-flight check BEFORE downloading 60MB from Drive or uploading to YouTube."""
+    ig_user_id = os.environ["IG_USER_ID"].strip()
+    ig_token = os.environ["IG_ACCESS_TOKEN"].strip()
+    auth_mode = os.environ.get("IG_AUTH_MODE", "facebook").strip().lower()
+    if ig_token.startswith(("IGAA", "IGQV")):
+        auth_mode = "instagram"
+    host = "https://graph.facebook.com" if auth_mode == "facebook" else "https://graph.instagram.com"
+    r = requests.get(
+        f"{host}/{GRAPH_VERSION}/{ig_user_id}",
+        params={"fields": "id,username", "access_token": ig_token},
+        timeout=20,
+    )
+    _raise_with_body(r, "preflight_token_check")
+    info = r.json()
+    print(f"  [Instagram Pre-Flight] Token VALID for @{info.get('username', 'account')} (id={info.get('id')}, mode={auth_mode})")
+
+
 def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
     ig_user_id = os.environ["IG_USER_ID"].strip()
     ig_token = os.environ["IG_ACCESS_TOKEN"].strip()
     auth_mode = os.environ.get("IG_AUTH_MODE", "facebook").strip().lower()
+    # Auto-detect Instagram Login tokens (start with IGAA / IGQV) even if IG_AUTH_MODE wasn't set!
+    if ig_token.startswith(("IGAA", "IGQV")):
+        auth_mode = "instagram"
     host = "https://graph.facebook.com" if auth_mode == "facebook" else "https://graph.instagram.com"
 
     cleanup_handle = None
@@ -250,7 +280,7 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
                 },
                 timeout=60,
             )
-            init_resp.raise_for_status()
+            _raise_with_body(init_resp, "init_container")
             container_id = init_resp.json()["id"]
             file_size = mp4_path.stat().st_size
             print(f"  [Instagram] Created resumable container {container_id}, uploading {file_size} bytes...")
@@ -267,7 +297,7 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
                     data=fh,
                     timeout=300,
                 )
-            up_resp.raise_for_status()
+            _raise_with_body(up_resp, "rupload_binary")
         else:
             # Instagram Login mode: stage public HTTPS URL & let Meta cURL it
             os.environ["CURRENT_DRIVE_FILE_ID"] = ep["drive_file_id"]
@@ -285,7 +315,7 @@ def upload_to_instagram(ep: dict[str, Any], mp4_path: Path) -> tuple[str, str]:
                 },
                 timeout=60,
             )
-            init_resp.raise_for_status()
+            _raise_with_body(init_resp, "init_container_url")
             container_id = init_resp.json()["id"]
 
         # 2. Poll container status until FINISHED (up to 5 minutes)
@@ -371,8 +401,11 @@ def main() -> None:
     print("=" * 72)
 
     if args.dry_run:
-        print("[DRY RUN] Queue and all 7 episode metadata entries passed strict validation. Exiting cleanly.")
+        print("[DRY RUN] Queue and all episode metadata entries passed strict validation. Exiting cleanly.")
         return
+
+    if do_ig and not target.get("instagram_posted", False):
+        verify_instagram_token()
 
     creds = get_google_credentials()
     with tempfile.TemporaryDirectory(prefix="osho_pub_") as tmp_dir:
