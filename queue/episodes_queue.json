@@ -109,13 +109,13 @@
     "made_for_kids": false,
     "instagram_share_to_feed": true,
     "thumb_offset_ms": 2000,
-    "youtube_posted": false,
-    "youtube_video_id": "",
-    "youtube_url": "",
-    "instagram_posted": false,
-    "instagram_media_id": "",
-    "instagram_url": "",
-    "posted_at": ""
+    "youtube_posted": true,
+    "youtube_video_id": "9SMGuDMVxK4",
+    "youtube_url": "https://www.youtube.com/shorts/9SMGuDMVxK4",
+    "instagram_posted": true,
+    "instagram_media_id": "17960633358294871",
+    "instagram_url": "https://www.instagram.com/reel/DgjPyUwIRVk/",
+    "posted_at": "2026-12-05T02:51:31.886904+00:00"
   },
   {
     "episode_id": "ep04",
