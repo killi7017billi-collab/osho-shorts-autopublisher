@@ -368,12 +368,12 @@
     "made_for_kids": false,
     "instagram_share_to_feed": true,
     "thumb_offset_ms": 2000,
-    "youtube_posted": false,
-    "youtube_video_id": "",
-    "youtube_url": "",
-    "instagram_posted": false,
-    "instagram_media_id": "",
-    "instagram_url": "",
-    "posted_at": ""
+    "youtube_posted": true,
+    "youtube_video_id": "W8gHaL9Mk3I",
+    "youtube_url": "https://www.youtube.com/shorts/W8gHaL9Mk3I",
+    "instagram_posted": true,
+    "instagram_media_id": "18137079862829740",
+    "instagram_url": "https://www.instagram.com/reel/DhmwPi5yO6B/",
+    "posted_at": "2026-12-31T08:04:23.706540+00:00"
   }
 ]
