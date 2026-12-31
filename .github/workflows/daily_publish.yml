@@ -2,22 +2,29 @@ name: Daily Auto-Publish (YouTube Shorts + Instagram Reels)
 
 on:
   schedule:
-    # Runs automatically EVERY MORNING for ~7:00 AM IST publish!
-    # (IST = UTC + 5:30 -> 01:20 UTC = 6:50 AM IST; avoids :00 GitHub queue delay so video is live by ~7:00 AM IST)
-    # Other IST morning options if you ever want to change:
-    #   "30 0 * * *" = 6:00 AM IST
-    #   "0 1 * * *"  = 6:30 AM IST
-    #   "30 1 * * *" = 7:00 AM IST
-    #   "30 2 * * *" = 8:00 AM IST
+    # Channel 1 (Osho Shorts): Daily ~7:00 AM IST (01:20 UTC)
     - cron: "20 1 * * *"
+    # Channel 4 (Kids 3D Stories): Thu & Sun 4:30 PM IST (11:00 UTC)
+    - cron: "0 11 * * 0,4"
+    # Channel 2 (Asli Kisse / Mystery Shorts — e.g. Padmanabhaswamy Vault B): Daily 7:30 PM IST (14:00 UTC)
+    - cron: "0 14 * * *"
+    # Channel 3 (Rahasya 3D Long-Form 16:9): Daily 8:30 PM IST (15:00 UTC)
+    - cron: "0 15 * * *"
   workflow_dispatch:
     inputs:
-      episode:
-        description: "Optional episode_id override (e.g. ep02, ep04). Leave blank for next queued episode."
-        required: false
-        default: ""
+      channel:
+        description: "Kaunsa channel/folder upload karna hai?"
+        required: true
+        type: choice
+        options:
+          - all
+          - ch1_osho
+          - ch2_aslikisse
+          - ch3_rahasya_long
+          - ch4_kids_stories
+        default: "all"
       platforms:
-        description: "Which platforms to publish to"
+        description: "Target platforms"
         required: true
         type: choice
         options:
@@ -25,15 +32,23 @@ on:
           - youtube
           - instagram
         default: "both"
+      use_main_account_fallback:
+        description: "Agar Ch2/Ch3 ka alag token nahi hai, toh main YouTube/IG par upload karein?"
+        required: true
+        type: boolean
+        default: false
+      episode:
+        description: "Optional episode_id override (leave blank for automatic next video)"
+        required: false
+        default: ""
       dry_run:
-        description: "Dry run only (validate queue without uploading)"
+        description: "Dry run only (check Drive & queue without uploading)"
         required: true
         type: boolean
         default: false
 
-# Prevents cron + manual trigger from colliding at the same time!
 concurrency:
-  group: osho-daily-publish
+  group: master-auto-publish
   cancel-in-progress: false
 
 permissions:
@@ -42,7 +57,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,19 +71,37 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Publish next episode to YouTube Shorts & Instagram Reels
+      - name: Auto-Discover from Google Drive/Sheet & Publish
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_REFRESH_TOKEN_CH2: ${{ secrets.GOOGLE_REFRESH_TOKEN_CH2 }}
+          GOOGLE_REFRESH_TOKEN_CH3: ${{ secrets.GOOGLE_REFRESH_TOKEN_CH3 }}
+          GOOGLE_REFRESH_TOKEN_CH4: ${{ secrets.GOOGLE_REFRESH_TOKEN_CH4 }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID_CH2: ${{ secrets.IG_USER_ID_CH2 }}
+          IG_ACCESS_TOKEN_CH2: ${{ secrets.IG_ACCESS_TOKEN_CH2 }}
           IG_AUTH_MODE: ${{ vars.IG_AUTH_MODE || 'facebook' }}
           PUBLIC_VIDEO_URL_TEMPLATE: ${{ vars.PUBLIC_VIDEO_URL_TEMPLATE || '' }}
+          USE_MAIN_ACCOUNT_FALLBACK: ${{ inputs.use_main_account_fallback || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          ARGS="--platforms ${{ inputs.platforms || 'both' }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            case "${{ github.event.schedule }}" in
+              "20 1 * * *")   TARGET_CH="ch1_osho" ;;
+              "0 11 * * 0,4") TARGET_CH="ch4_kids_stories" ;;
+              "0 14 * * *")   TARGET_CH="ch2_aslikisse" ;;
+              "0 15 * * *")   TARGET_CH="ch3_rahasya_long" ;;
+              *)              TARGET_CH="all" ;;
+            esac
+          else
+            TARGET_CH="${{ inputs.channel || 'all' }}"
+          fi
+
+          ARGS="--channel $TARGET_CH --platforms ${{ inputs.platforms || 'both' }}"
           if [ -n "${{ inputs.episode }}" ]; then
             ARGS="$ARGS --episode ${{ inputs.episode }}"
           fi
@@ -77,14 +110,12 @@ jobs:
           fi
           python scripts/publish_next.py $ARGS
 
-      # CRITICAL FIX: `if: always()` ensures that if YouTube succeeds and Instagram fails,
-      # `youtube_posted: true` is STILL committed so YouTube NEVER gets duplicate uploads!
       - name: Commit updated episode queue status & live links
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add queue/episodes_queue.json queue/episodes_queue.csv
+          git add queue/
           if git diff --cached --quiet; then
             echo "No queue changes to commit."
           else
