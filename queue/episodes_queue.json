@@ -325,13 +325,13 @@
     "made_for_kids": false,
     "instagram_share_to_feed": true,
     "thumb_offset_ms": 2000,
-    "youtube_posted": false,
-    "youtube_video_id": "",
-    "youtube_url": "",
-    "instagram_posted": false,
-    "instagram_media_id": "",
-    "instagram_url": "",
-    "posted_at": ""
+    "youtube_posted": true,
+    "youtube_video_id": "dMwAju-_ex8",
+    "youtube_url": "https://www.youtube.com/shorts/dMwAju-_ex8",
+    "instagram_posted": true,
+    "instagram_media_id": "18089451806380299",
+    "instagram_url": "https://www.instagram.com/reel/DhmrZ_Lh4QC/",
+    "posted_at": "2026-12-31T07:21:57.442261+00:00"
   },
   {
     "episode_id": "ep10",
